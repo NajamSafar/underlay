@@ -175,7 +175,7 @@ fw=$(chr pacman -Qq | grep '^linux-firmware' || true)
 [ -n "$fw" ] && chr pacman -Rdd --noconfirm $fw >/dev/null
 # Keep official system packages in one transaction. The app's kit is
 # independent of pacman and includes no repository configuration.
-chr pacman -Syu --noconfirm --needed mesa vulkan-virtio sudo terminus-font \
+chr pacman -Syu --noconfirm --needed mesa vulkan-virtio vulkan-icd-loader vulkan-tools sudo terminus-font \
     systemd kmod tar gzip diffutils e2fsprogs $EXTRA_PACKAGES ||
     die "Could not update the system from Arch's mirrors. Try again."
 # pacman-key leaves a gpg-agent running, which would keep /mnt busy.

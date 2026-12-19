@@ -92,7 +92,7 @@ guest sh -ec '
     for p in underlay-agent underlay-guest linux-underlay linux-aarch64; do
         if pacman -Qq "$p" 2>/dev/null; then exit 1; fi
     done
-    pacman -Q mesa vulkan-virtio sudo terminus-font kmod
+    pacman -Q mesa vulkan-virtio vulkan-icd-loader sudo terminus-font kmod
     echo outdated > /etc/underlay/kit-version
     rm /usr/lib/underlay/setup-desktop
 '

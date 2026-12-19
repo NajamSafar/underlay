@@ -213,5 +213,13 @@ jobs:
           export VK_DRIVER_FILES=$PWD/Resources/vulkan/moltenvk_icd.json
           vulkaninfo --summary || fail=1
           vulkaninfo 2>/dev/null | grep -E "^\s*nullDescriptor\s*=" | tee "$RUNNER_TEMP/nd.txt"
-          grep -q "= true" "$RUNNER_TEMP/nd.txt" || { echo "FAIL nullDescriptor"; fail=1; }
+          # nullDescriptor needs residency sets (Apple6 GPUs). GitHub's VM
+          # GPU, "Apple Paravirtual device", lacks them; real Macs have them.
+          if ! grep -q "= true" "$RUNNER_TEMP/nd.txt"; then
+            if vulkaninfo 2>/dev/null | grep -q "Apple Paravirtual"; then
+              echo "::warning::nullDescriptor is false on the paravirtual GPU; real Apple GPUs report true"
+            else
+              echo "FAIL nullDescriptor"; fail=1
+            fi
+          fi
           exit $fail

@@ -189,6 +189,19 @@ The bundle contains:
 `-s DIR` adds a starter shader log, which lets a new installation warm
 Metal's shader cache before the desktop starts.
 
+### Unsigned builds and permissions
+
+A build signed ad hoc (no `SIGN_IDENTITY`, as in CI) looks like a new app to
+macOS each time, so earlier privacy grants no longer apply and the switches
+in System Settings do nothing. Quit Underlay, reset its grants and allow them
+again:
+
+```bash
+tccutil reset Accessibility io.github.seg6.underlay
+tccutil reset Microphone io.github.seg6.underlay
+tccutil reset Camera io.github.seg6.underlay
+```
+
 ## Releases
 
 Releases are built by `.github/workflows/build.yml` on GitHub's runners,
