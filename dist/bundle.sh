@@ -36,7 +36,7 @@ cat > "$c/Info.plist" <<EOF
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${version:-0.0.0}</string>
     <key>CFBundleVersion</key><string>${version:-0.0.0}</string>
-    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppleEventsUsageDescription</key><string>Allow Linux to play, pause and skip tracks in this app.</string>
@@ -67,7 +67,7 @@ info = os.path.join(contents, "Info.plist")
 with open(info, "rb") as f:
     metadata = plistlib.load(f)
 builds = {}
-for label, name in (("KosmicKrisp", "libvulkan_kosmickrisp.dylib"),
+for label, name in (("KosmicKrisp", "libvulkan_kosmickrisp.dylib"), ("MoltenVK", "libMoltenVK.dylib"),
                     ("libkrun", "libkrun.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib")):
     with open(os.path.join(vendor, name), "rb") as f:
         builds[label] = hashlib.sha256(f.read()).hexdigest()[:16]
@@ -88,7 +88,7 @@ def resolve(d, origin):
         return os.path.join(os.path.dirname(origin), d[len("@loader_path/"):])
     return d
 queue = [os.path.join(vendor, n) for n in
-         ("libkrun.dylib", "libvirglrenderer.1.dylib", "libvulkan_kosmickrisp.dylib")]
+         ("libkrun.dylib", "libvirglrenderer.1.dylib", "libvulkan_kosmickrisp.dylib", "libMoltenVK.dylib")]
 done = {}
 while queue:
     src = os.path.realpath(queue.pop())
@@ -129,11 +129,13 @@ subprocess.run(["install_name_tool", "-add_rpath", "@executable_path/../Framewor
 for base in names.values():
     p = os.path.join(fw, base)
     subprocess.run(["install_name_tool", "-add_rpath", "@loader_path", p], capture_output=True)
-# The app runs on macOS 26, whatever this Mac runs. A library from Homebrew
+# The app runs on macOS 15, whatever this Mac runs. A library from Homebrew
 # is marked for the system it was bottled on; none of them asks more of the
 # system than 26 has, which is checked below, so the mark is lowered.
 import glob, re
-OLDEST = "26.0"
+OLDEST = "15.0"
+# KosmicKrisp needs Metal 4: loaded on macOS 26 only, it keeps its own mark.
+ONLY_26 = {"libvulkan_kosmickrisp.dylib"}
 def minos(path):
     out = subprocess.run(["otool", "-l", path], capture_output=True, text=True).stdout
     m = re.search(r"LC_BUILD_VERSION.*?minos (\S+).*?sdk (\S+)", out, re.S)
@@ -141,15 +143,17 @@ def minos(path):
 def newer(v):
     return tuple(map(int, v.split("."))) > tuple(map(int, OLDEST.split(".")))
 for base in names.values():
+    if base in ONLY_26:
+        continue
     p = os.path.join(fw, base)
     lo, sdk = minos(p)
     if lo and newer(lo):
         subprocess.run(["vtool", "-set-build-version", "macos", OLDEST, sdk, "-replace", "-output", p, p],
                        check=True, capture_output=True)
-# Every function taken from the system has to be one macOS 26 has. With that
+# Every function taken from the system has to be one macOS 15 has. With that
 # release's SDK installed this is checked against it: built on a newer
 # system, a library can find a newer function (pipe2) and then not load.
-sdks = sorted(glob.glob("/Library/Developer/CommandLineTools/SDKs/MacOSX26*.sdk"))
+sdks = sorted(glob.glob("/Library/Developer/CommandLineTools/SDKs/MacOSX15*.sdk"))
 if not sdks:
     xc = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
     ver = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-version"], capture_output=True, text=True).stdout.strip()
@@ -166,7 +170,7 @@ if sdks:
             for name in re.findall(r"[\w$.]+", group):
                 have.update(["_OBJC_CLASS_$_" + name, "_OBJC_METACLASS_$_" + name])
     bad = []
-    for p in [os.path.join(fw, b) for b in names.values()] + glob.glob(os.path.join(contents, "Helpers", "*")):
+    for p in [os.path.join(fw, b) for b in names.values() if b not in ONLY_26] + glob.glob(os.path.join(contents, "Helpers", "*")):
         out = subprocess.run(["nm", "-m", "-u", p], capture_output=True, text=True).stdout
         for m in re.finditer(r"external (\S+) \(from libSystem\)", out):
             if m.group(1) not in have:
@@ -174,7 +178,7 @@ if sdks:
     if bad:
         sys.exit("not in macOS " + OLDEST + ": " + ", ".join(bad))
 else:
-    print("no macOS 26 SDK here: what the libraries ask of the system is not checked")
+    print("no macOS 15 SDK here: what the libraries ask of the system is not checked")
 print("libraries:", " ".join(sorted(names.values())))
 EOF
 
@@ -186,6 +190,18 @@ cat > "$c/Resources/vulkan/kosmickrisp_icd.json" <<EOF
     "ICD": {
         "library_path": "../../Frameworks/libvulkan_kosmickrisp.dylib",
         "api_version": "$api"
+    }
+}
+EOF
+
+# macOS 15 has no Metal 4: there the guest's Vulkan runs on MoltenVK.
+cat > "$c/Resources/vulkan/moltenvk_icd.json" <<EOF
+{
+    "file_format_version": "1.0.0",
+    "ICD": {
+        "library_path": "../../Frameworks/libMoltenVK.dylib",
+        "api_version": "1.4.0",
+        "is_portability_driver": true
     }
 }
 EOF

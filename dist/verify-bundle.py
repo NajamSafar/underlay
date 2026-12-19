@@ -29,7 +29,7 @@ def verify(app, host_only, release):
     for name in ["underlayd", "underlay", "underlay-usb", "gvproxy"]:
         subprocess.run([*check, helpers / name], check=True)
     libraries = contents / "Frameworks"
-    for name in ["libkrun.dylib", "libvulkan_kosmickrisp.dylib"]:
+    for name in ["libkrun.dylib", "libvulkan_kosmickrisp.dylib", "libMoltenVK.dylib"]:
         require((libraries / name).is_file(), f"missing {name}")
     for library in libraries.glob("*.dylib"):
         subprocess.run([*check, library], check=True)

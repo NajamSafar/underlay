@@ -10,7 +10,10 @@
 #
 # Usage: vendor/build.sh [libkrun|virglrenderer|mesa|gvproxy ...]
 # Needs Homebrew: meson ninja pkgconf llvm lld libepoxy vulkan-loader
-# vulkan-headers glslang rust go; Python 3 with venv.
+# vulkan-headers glslang cmake rust go; Python 3 with venv; Xcode for MoltenVK.
+#
+# KosmicKrisp needs Metal 4 and so macOS 26. On macOS 15 the Vulkan driver
+# is MoltenVK, built here with the series in patches/moltenvk.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,8 +27,8 @@ BREW=$(brew --prefix)
 # release's SDK when one is installed: a newer SDK offers functions (pipe2,
 # for one) that the older system does not have, and a library that found
 # them at build time does not load there.
-export MACOSX_DEPLOYMENT_TARGET=26.0
-sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26*.sdk 2>/dev/null | sort -V | tail -1)
+export MACOSX_DEPLOYMENT_TARGET=15.0
+sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX15*.sdk 2>/dev/null | sort -V | tail -1)
 [ -z "$sdk" ] || export SDKROOT=$sdk
 
 LIBKRUN_URL=https://github.com/containers/libkrun.git
@@ -34,6 +37,8 @@ VIRGL_URL=https://gitlab.freedesktop.org/virgl/virglrenderer.git
 VIRGL_REV=b3a13ac753747f7d9d36190ca7ada3c1d44fb28b # main
 MESA_URL=https://gitlab.freedesktop.org/mesa/mesa.git
 MESA_REV=fec8830e9c94b1d67f3d8469467d5529fb2978cd # mesa-26.3.1
+MOLTENVK_URL=https://github.com/KhronosGroup/MoltenVK.git
+MOLTENVK_REV=5189f8de86ec365860f63bf1da736815cfaea5cd # main, 2026-10-13
 GVPROXY_URL=https://github.com/containers/gvisor-tap-vsock.git
 GVPROXY_REV=e161590892af8049457a588201bead5788f604fc # v0.9.1
 
@@ -119,6 +124,9 @@ build_mesa() {
     python_env
     local dir=$SRC/mesa
     export PATH=$BREW/opt/llvm/bin:$PATH
+    # KosmicKrisp is built on Metal 4: built for macOS 26, loaded only there.
+    export MACOSX_DEPLOYMENT_TARGET=26.0
+    unset SDKROOT
     if [ ! -f "$dir/build/build.ninja" ]; then
         meson setup "$dir/build" "$dir" --buildtype=release -Db_ndebug=true --prefix="$PREFIX" \
             -Dvulkan-drivers=kosmickrisp -Dgallium-drivers= -Dopengl=false \
@@ -128,6 +136,21 @@ build_mesa() {
     fi
     meson compile -C "$dir/build"
     meson install -C "$dir/build" --quiet
+}
+
+build_moltenvk() {
+    checkout moltenvk "$MOLTENVK_URL" "$MOLTENVK_REV" am
+    local dir=$SRC/moltenvk
+    (
+        cd "$dir"
+        # The SDK of this Xcode, whatever vendor/build.sh picked for C.
+        unset SDKROOT
+        [ -d External/build ] || ./fetchDependencies --macos
+        make macos
+    )
+    mkdir -p "$PREFIX/lib"
+    install -m 644 "$dir/Package/Release/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib" "$PREFIX/lib/libMoltenVK.dylib"
+    install_name_tool -id "@rpath/libMoltenVK.dylib" "$PREFIX/lib/libMoltenVK.dylib"
 }
 
 build_gvproxy() {
@@ -140,10 +163,10 @@ build_gvproxy() {
 
 mkdir -p "$SRC" "$PREFIX"
 targets=("$@")
-[ ${#targets[@]} -gt 0 ] || targets=(virglrenderer libkrun mesa gvproxy)
+[ ${#targets[@]} -gt 0 ] || targets=(virglrenderer libkrun mesa moltenvk gvproxy)
 for t in "${targets[@]}"; do
     case $t in
-        virglrenderer | libkrun | mesa | gvproxy) "build_$t" ;;
+        virglrenderer | libkrun | mesa | moltenvk | gvproxy) "build_$t" ;;
         *) echo "unknown target: $t" >&2; exit 2 ;;
     esac
 done

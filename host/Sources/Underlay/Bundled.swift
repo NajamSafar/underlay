@@ -6,7 +6,8 @@
 //   Contents/Helpers/underlay             the command for the Mac's terminal
 //                                         (crates/underlay-cli)
 //   Contents/Frameworks/*.dylib
-//   Contents/Resources/vulkan/kosmickrisp_icd.json
+//   Contents/Resources/vulkan/kosmickrisp_icd.json  macOS 26 and later
+//   Contents/Resources/vulkan/moltenvk_icd.json     macOS 15
 //   Contents/Resources/builder/           kernel and installer
 //   Contents/Resources/kit/               shared guest tools and kernel modules
 //   Contents/Resources/shaders/           Metal shader sources compiled at
@@ -35,7 +36,13 @@ enum Bundled {
     static weak var usbProcess: Process?
     static var usbHelper: URL { contents.appendingPathComponent("Helpers/underlay-usb") }
     static var command: URL { contents.appendingPathComponent("Helpers/underlay") }
-    static var icd: URL { contents.appendingPathComponent("Resources/vulkan/kosmickrisp_icd.json") }
+    /// KosmicKrisp needs Metal 4, so macOS 26; before it, MoltenVK.
+    static var hasMetal4: Bool {
+        ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0))
+    }
+    static var icd: URL {
+        contents.appendingPathComponent(hasMetal4 ? "Resources/vulkan/kosmickrisp_icd.json" : "Resources/vulkan/moltenvk_icd.json")
+    }
     static var shaderSeeds: URL { contents.appendingPathComponent("Resources/shaders") }
     static var kit: URL { contents.appendingPathComponent("Resources/kit") }
     static var packedKernel: URL { contents.appendingPathComponent("Resources/builder/Image.lzfse") }

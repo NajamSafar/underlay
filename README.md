@@ -92,7 +92,9 @@ on **Resources → Nested virtualization** and restart the machine.
 ## Requirements
 
 - A Mac with Apple silicon
-- macOS 26 or later
+- macOS 15 or later. On macOS 15 the guest's Vulkan runs on a patched
+  MoltenVK, since KosmicKrisp needs Metal 4 (macOS 26): expect fewer Vulkan
+  extensions and lower GPU performance there.
 - A network connection for the first run, which downloads between 1 and 3 GB
   depending on the desktop chosen
 

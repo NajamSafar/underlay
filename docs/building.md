@@ -20,7 +20,7 @@ combines them.
 
 On the Mac:
 
-- Apple silicon and macOS 26 or later
+- Apple silicon and macOS 15 or later (KosmicKrisp is built with the macOS 26 SDK)
 - Xcode's command-line tools
 - Rust
 - Go
@@ -197,7 +197,7 @@ from the repository alone:
 1. On Linux (arm64), `guest/build.sh` builds the kernel, the guest
    packages and both initramfs images in Arch Linux ARM containers. The
    kernel and header packages are cached until `guest/kernel` changes.
-2. On macOS 26, the oldest release the app runs on, the workflow builds
+2. On macOS 26, targeting macOS 15, the oldest release the app runs on, the workflow builds
    the libraries, `underlayd` and the app, bundles them with the Linux
    parts and makes `Underlay.dmg`. It then checks that every library in
    the image loads and that nothing in it requires a newer macOS.

@@ -158,7 +158,9 @@ jobs:
             [ -L "$f" ] && continue
             min=$(otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}')
             echo "$f needs macOS $min"
-            case "$min" in 2[7-9]*|[3-9][0-9]*) echo "FAIL $f"; fail=1 ;; esac
+            # KosmicKrisp needs Metal 4 and is loaded on macOS 26 only.
+            case "$f" in *kosmickrisp*) lim='2[7-9]*|[3-9][0-9]*' ;; *) lim='1[6-9]*|[2-9][0-9]*' ;; esac
+            case "$min" in $lim) echo "FAIL $f"; fail=1 ;; esac
           done
           for lib in Frameworks/*.dylib; do
             python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$lib" || { echo "FAIL $lib"; fail=1; }
@@ -181,3 +183,35 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "the tag is $GITHUB_REF_NAME and Cargo.toml says $version"; exit 1; }
           dist/release.sh -d
+
+  # The oldest macOS the app runs on: every library but KosmicKrisp loads,
+  # underlayd starts, and MoltenVK finds the GPU with nullDescriptor, which
+  # Zink (OpenGL in the guest) requires. GitHub's runners cannot run a VM,
+  # so Linux itself is not booted here.
+  macos15:
+    needs: mac
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Underlay
+          path: target
+      - run: brew install vulkan-tools
+      - name: Loads on macOS 15
+        run: |
+          sw_vers
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mnt" target/Underlay.dmg
+          trap 'cd "$GITHUB_WORKSPACE"; hdiutil detach mnt' EXIT
+          cd mnt/Underlay.app/Contents
+          fail=0
+          for lib in Frameworks/*.dylib; do
+            case "$lib" in *kosmickrisp*) continue ;; esac
+            python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$lib" || { echo "FAIL $lib"; fail=1; }
+          done
+          Helpers/underlayd --version || fail=1
+          export VK_DRIVER_FILES=$PWD/Resources/vulkan/moltenvk_icd.json
+          vulkaninfo --summary || fail=1
+          vulkaninfo 2>/dev/null | grep -E "^\s*nullDescriptor\s*=" | tee "$RUNNER_TEMP/nd.txt"
+          grep -q "= true" "$RUNNER_TEMP/nd.txt" || { echo "FAIL nullDescriptor"; fail=1; }
+          exit $fail

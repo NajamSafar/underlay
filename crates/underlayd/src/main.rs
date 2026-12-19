@@ -233,6 +233,22 @@ fn parse_owner(s: &str) -> Result<(u32, u32), String> {
     Ok((uid.parse().map_err(|_| "not a user number")?, gid.parse().map_err(|_| "not a group number")?))
 }
 
+/// The major version of the running macOS, from kern.osproductversion; 0
+/// if it cannot be read.
+fn macos_major() -> u32 {
+    let mut buf = [0u8; 32];
+    let mut len = buf.len();
+    // SAFETY: a NUL-terminated name and a buffer of the length given.
+    let r = unsafe {
+        libc::sysctlbyname(c"kern.osproductversion".as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
+    };
+    if r != 0 {
+        return 0;
+    }
+    let s = std::str::from_utf8(&buf[..len.saturating_sub(1)]).unwrap_or("");
+    s.split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0)
+}
+
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = Args::parse();
@@ -243,25 +259,35 @@ fn main() -> Result<()> {
 
     // Without --icd: the one in the app this is a helper of, and only then
     // the one in the tree it was built from, which no other Mac has.
+    // KosmicKrisp needs Metal 4 (macOS 26); before it, MoltenVK.
+    let metal4 = macos_major() >= 26;
     let icd = args.icd.clone().unwrap_or_else(|| {
+        let name = if metal4 { "kosmickrisp_icd.json" } else { "moltenvk_icd.json" };
         let bundled = std::env::current_exe()
             .ok()
-            .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/vulkan/kosmickrisp_icd.json")))
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/vulkan").join(name)))
             .filter(|p| p.exists());
         bundled.unwrap_or_else(|| {
             PathBuf::from(env!("UNDERLAY_VENDOR_PREFIX")).join("share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json")
         })
     });
+    let kosmickrisp = metal4 && icd.to_string_lossy().contains("kosmickrisp");
     if !icd.exists() {
         bail!("no Vulkan ICD at {}", icd.display());
     }
     // SAFETY: still single-threaded; the Vulkan loader reads this when
     // virglrenderer starts, after krun_start_enter.
     unsafe { std::env::set_var("VK_DRIVER_FILES", &icd) };
-    shaders::configure_cache();
-    shaders::count();
-    if let Some(log) = &args.shader_log {
-        shaders::start(log, &args.shader_seeds);
+    // The shader log, its warming and the compile counts are KosmicKrisp's
+    // (Mesa patches), and warming uses Metal 4's compiler.
+    if kosmickrisp {
+        shaders::configure_cache();
+        shaders::count();
+        if let Some(log) = &args.shader_log {
+            shaders::start(log, &args.shader_seeds);
+        }
+    } else {
+        log::info!("Vulkan through {}; shaders not warmed", icd.display());
     }
 
     // The app's end of things first: if it is gone there is nothing to show.
