@@ -524,7 +524,13 @@ fn main() -> Result<()> {
     {
         let kernel = cstr(&args.kernel)?;
         let initrd = args.initrd.as_deref().map(cstr).transpose()?;
-        let cmdline = CString::new(args.cmdline.clone())?;
+        // Tell the guest which Vulkan driver the host uses: on MoltenVK,
+        // Plasma's Qt Quick programs draw in software (they crash on Zink).
+        let mut line = args.cmdline.clone();
+        if !kosmickrisp {
+            line.push_str(" underlay.vulkan=moltenvk");
+        }
+        let cmdline = CString::new(line)?;
         unsafe {
             k(
                 "krun_set_kernel",
