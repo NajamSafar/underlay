@@ -1,0 +1,187 @@
+From 80b1a9ca236400cdff07e496ed21fae366a74a9f Mon Sep 17 00:00:00 2001
+From: underlay <underlay@localhost>
+Date: Sat, 19 Dec 2026 06:56:27 +0000
+Subject: [PATCH] MoltenVK: support VK_EXT_robustness2 nullDescriptor
+
+Null buffer descriptors, null vertex buffers and null index buffers are
+bound to one zero-filled, resident buffer, so reads return zero instead
+of faulting on GPU address 0. Null textures already read as zero in
+Metal. Advertised where the zero buffer can be made resident: without
+argument buffers, or with them and a residency set.
+---
+ MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm      | 25 +++++++++++++------
+ .../Commands/MVKCommandEncoderState.mm        |  4 +++
+ .../MoltenVK/GPUObjects/MVKDescriptorSet.mm   | 10 ++++----
+ MoltenVK/MoltenVK/GPUObjects/MVKDevice.h      |  8 ++++++
+ MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm     | 19 +++++++++++++-
+ 5 files changed, 53 insertions(+), 13 deletions(-)
+
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
+index d045297..38f33f0 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
+@@ -42,9 +42,15 @@ VkResult MVKCmdBindVertexBuffers<N>::setContent(MVKCommandBuffer* cmdBuff,
+     MVKVertexMTLBufferBinding b;
+     for (uint32_t bindIdx = 0; bindIdx < bindingCount; bindIdx++) {
+         MVKBuffer* mvkBuffer = (MVKBuffer*)pBuffers[bindIdx];
+-        b.mtlBuffer = mvkBuffer->getMTLBuffer();
+-        b.offset = mvkBuffer->getMTLBufferOffset() + pOffsets[bindIdx];
+-		b.size = pSizes ? uint32_t(pSizes[bindIdx] == VK_WHOLE_SIZE ? mvkBuffer->getByteCount() - pOffsets[bindIdx] : pSizes[bindIdx]) : 0;
++        if (mvkBuffer) {
++            b.mtlBuffer = mvkBuffer->getMTLBuffer();
++            b.offset = mvkBuffer->getMTLBufferOffset() + pOffsets[bindIdx];
++            b.size = pSizes ? uint32_t(pSizes[bindIdx] == VK_WHOLE_SIZE ? mvkBuffer->getByteCount() - pOffsets[bindIdx] : pSizes[bindIdx]) : 0;
++        } else {
++            b.mtlBuffer = mvkNullDescriptorBuffer;
++            b.offset = 0;
++            b.size = pSizes ? uint32_t(kMVKNullDescriptorBufferSize) : 0;
++        }
+ 		b.stride = pStrides ? (uint32_t)pStrides[bindIdx] : 0;
+         _bindings.push_back(b);
+     }
+@@ -96,11 +102,16 @@ VkResult MVKCmdBindIndexBuffer::setContent(MVKCommandBuffer* cmdBuff,
+ 
+ void MVKCmdBindIndexBuffer::encode(MVKCommandEncoder* cmdEncoder) {
+     if (_binding.mtlBuffer == nullptr) {
+-        // In the null buffer case, offset must be 0, and since we don't support nullDescriptor, the indices are undefined.
++        // In the null buffer case, offset must be 0; with nullDescriptor the indices read as zero.
+         // Thus, we can use a simple temporary buffer to stand in for the index buffer here.
+-        const auto* placeholderBuffer = cmdEncoder->getTempMTLBuffer(_binding.size);
+-        _binding.mtlBuffer = placeholderBuffer->_mtlBuffer;
+-        _binding.offset = placeholderBuffer->_offset;
++        if (_binding.size <= kMVKNullDescriptorBufferSize) {
++            _binding.mtlBuffer = mvkNullDescriptorBuffer;
++            _binding.offset = 0;
++        } else {
++            const auto* placeholderBuffer = cmdEncoder->getTempMTLBuffer(_binding.size);
++            _binding.mtlBuffer = placeholderBuffer->_mtlBuffer;
++            _binding.offset = placeholderBuffer->_offset;
++        }
+     }
+ 
+     cmdEncoder->getState().bindIndexBuffer(_binding);
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
+index 199172a..a574b8f 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
+@@ -188,6 +188,10 @@ template <typename Binder, typename Encoder>
+ static void bindBuffer(Encoder encoder, id<MTLBuffer> buffer, VkDeviceSize offset, NSUInteger index,
+                        MVKStageResourceBits& exists, MVKStageResourceBindings& bindings, const Binder& binder) {
+ 	assert(index < kMVKMaxBufferCount);
++	if (!buffer) {
++		buffer = mvkNullDescriptorBuffer;
++		offset = 0;
++	}
+ 	if (buffer) {
+ 		if (!exists.buffers.get(index) || bindings.buffers[index].buffer != buffer) {
+ 			exists.buffers.set(index);
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
+index 3cdc623..d288307 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
+@@ -911,11 +911,11 @@ template <> struct MVKArgBufEncoder<MVKArgumentBufferMode::Metal3> {
+ 	}
+ 	void setNullTexture(size_t index = 0) { dst[index].resource = {}; }
+ 	void setNullSampler(size_t index = 0) { dst[index].resource = {}; }
+-	void setNullBuffer (size_t index = 0) { dst[index].gpuAddress = 0; }
++	void setNullBuffer (size_t index = 0) { dst[index].gpuAddress = mvkNullDescriptorBuffer.gpuAddress; }
+ 	void setTexture(MVKImageView* img, size_t index = 0) { setTexture(img ? img->getMTLTexture() : nil, index); }
+ 	void setSampler(MVKSampler* samp, size_t index = 0) { setSampler(samp ? samp->getMTLSamplerState() : nil, index); }
+ 	void setBuffer(const VkDescriptorBufferInfo* info, size_t index = 0) {
+-		uint64_t addr = 0;
++		uint64_t addr = mvkNullDescriptorBuffer.gpuAddress;
+ 		if (MVKBuffer* buf = reinterpret_cast<MVKBuffer*>(info->buffer))
+ 			addr = buf->getMTLBuffer().gpuAddress + buf->getMTLBufferOffset() + info->offset;
+ 		dst[index].gpuAddress = addr;
+@@ -936,12 +936,12 @@ template <> struct MVKArgBufEncoder<MVKArgumentBufferMode::ArgEncoder> {
+ 	}
+ 	void setNullTexture(size_t index = 0) { [enc setTexture:nil atIndex:base + index]; }
+ 	void setNullSampler(size_t index = 0) { [enc setSamplerState:nil atIndex:base + index]; }
+-	void setNullBuffer (size_t index = 0) { [enc setBuffer:nil offset:0 atIndex:base + index]; }
++	void setNullBuffer (size_t index = 0) { [enc setBuffer:mvkNullDescriptorBuffer offset:0 atIndex:base + index]; }
+ 	void setTexture(MVKImageView* img, size_t index = 0) {
+ 		[enc setTexture:img ? img->getMTLTexture() : nil atIndex:base + index];
+ 	}
+ 	void setBuffer(const VkDescriptorBufferInfo* info, size_t index = 0) {
+-		id<MTLBuffer> mtlbuf = nil;
++		id<MTLBuffer> mtlbuf = mvkNullDescriptorBuffer;
+ 		NSUInteger offset = 0;
+ 		if (MVKBuffer* buf = reinterpret_cast<MVKBuffer*>(info->buffer)) {
+ 			mtlbuf = buf->getMTLBuffer();
+@@ -1405,7 +1405,7 @@ static void copyArgBuf(MVKDevice* device, id<MTLArgumentEncoder> enc,
+ 				auto live = device->getLiveResources().isLive(buf);
+ 				[enc setBuffer:live ? buf : nil offset:live ? offset : 0 atIndex:start + i];
+ 			} else {
+-				[enc setBuffer:nil offset:0 atIndex:start + i];
++				[enc setBuffer:mvkNullDescriptorBuffer offset:0 atIndex:start + i];
+ 			}
+ 		} else {
+ 			static_assert(Layout != Layout, "Other layouts are unsupported");
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
+index 534a414..459b769 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.h
+@@ -33,6 +33,14 @@
+ #include <os/lock.h>
+ 
+ #import <Metal/Metal.h>
++
++/**
++ * VK_EXT_robustness2 nullDescriptor: a zero-filled buffer bound wherever the
++ * application gives VK_NULL_HANDLE for a buffer, so reads return zeros.
++ * Created by the first MVKDevice and kept for the life of the process.
++ */
++extern id<MTLBuffer> mvkNullDescriptorBuffer;
++static constexpr NSUInteger kMVKNullDescriptorBufferSize = 256 * 1024;
+ #import <QuartzCore/CAMetalLayer.h>
+ 
+ class MVKInstance;
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+index 359f8a2..27a87c0 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+@@ -635,7 +635,14 @@ void MVKPhysicalDevice::getFeatures(VkPhysicalDeviceFeatures2* features) {
+ 				auto* robustness2Features = (VkPhysicalDeviceRobustness2FeaturesKHR*)next;
+ 				robustness2Features->robustBufferAccess2 = false;
+ 				robustness2Features->robustImageAccess2 = _gpuCapabilities.isAppleGPU;
+-				robustness2Features->nullDescriptor = false;
++				// Null buffers are bound to a resident zero buffer (see
++				// mvkNullDescriptorBuffer); null textures read as zero in Metal.
++				// With argument buffers the zero buffer must be in a residency set.
++#if MVK_XCODE_16
++				robustness2Features->nullDescriptor = !_isUsingMetalArgumentBuffers || _metalFeatures.residencySets;
++#else
++				robustness2Features->nullDescriptor = !_isUsingMetalArgumentBuffers;
++#endif
+ 				break;
+ 			}
+ 			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR: {
+@@ -5490,8 +5497,17 @@ void MVKDevice::enableExtensions(const VkDeviceCreateInfo* pCreateInfo) {
+ 													 &_physicalDevice->_supportedExtensions));
+ }
+ 
++id<MTLBuffer> mvkNullDescriptorBuffer = nil;
++
+ // Create the command queues
+ void MVKDevice::initQueues(const VkDeviceCreateInfo* pCreateInfo) {
++	static std::once_flag nullBufferOnce;
++	std::call_once(nullBufferOnce, [&]() {
++		mvkNullDescriptorBuffer = [_physicalDevice->getMTLDevice() newBufferWithLength: kMVKNullDescriptorBufferSize
++																			   options: MTLResourceStorageModeShared];
++		memset(mvkNullDescriptorBuffer.contents, 0, kMVKNullDescriptorBufferSize);
++		mvkNullDescriptorBuffer.label = @"MoltenVK null descriptor";
++	});
+ #if MVK_XCODE_16
+ 	if (_physicalDevice->_isUsingMetalArgumentBuffers && _physicalDevice->_metalFeatures.residencySets) {
+ 		MTLResidencySetDescriptor *setDescriptor;
+@@ -5506,6 +5522,7 @@ void MVKDevice::initQueues(const VkDeviceCreateInfo* pCreateInfo) {
+ 			reportMessage(MVK_CONFIG_LOG_LEVEL_ERROR, "Error allocating residency set: %s", error.description.UTF8String);
+ 		}
+ 		[setDescriptor release];
++		if (_residencySet && mvkNullDescriptorBuffer) { makeResident(mvkNullDescriptorBuffer); }
+ 	}
+ #endif
+ 
+-- 
+2.43.0
+
