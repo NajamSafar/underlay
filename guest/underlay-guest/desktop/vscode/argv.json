@@ -1,0 +1,6 @@
+// Written by Underlay on macOS 15 (MoltenVK), where VS Code's GPU drawing
+// loses the host GPU and freezes the machine. Remove the line below to try
+// the GPU again.
+{
+	"disable-hardware-acceleration": true
+}

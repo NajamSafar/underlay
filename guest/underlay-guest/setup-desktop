@@ -319,6 +319,13 @@ CONF
         systemctl start --no-block "$gdm_unit" || exit 1 ;;
 esac
 
+# On MoltenVK (macOS 15), VS Code's GPU drawing loses the host GPU and the
+# machine freezes: start every VS Code build with software drawing.
+if [[ " $(</proc/cmdline) " == *" underlay.vulkan=moltenvk "* ]]; then
+    give vscode/argv.json .vscode/argv.json
+    give vscode/argv.json .vscode-oss/argv.json
+fi
+
 # What a login on the first console starts; nothing where a display
 # manager has the screen.
 install -Dm644 /dev/stdin /etc/underlay/session <<<"$session" || exit 1
