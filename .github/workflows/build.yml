@@ -92,7 +92,7 @@ jobs:
 
   mac:
     needs: guest
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
