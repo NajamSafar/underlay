@@ -211,6 +211,8 @@ jobs:
           done
           Helpers/underlayd --version || fail=1
           export VK_DRIVER_FILES=$PWD/Resources/vulkan/moltenvk_icd.json
+          # As underlayd runs it (crates/underlayd/src/main.rs).
+          export MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0
           vulkaninfo --summary || fail=1
           vulkaninfo 2>/dev/null | grep -E "^\s*nullDescriptor\s*=" | tee "$RUNNER_TEMP/nd.txt"
           # nullDescriptor needs residency sets (Apple6 GPUs). GitHub's VM

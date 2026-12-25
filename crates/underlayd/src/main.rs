@@ -288,6 +288,15 @@ fn main() -> Result<()> {
         }
     } else {
         log::info!("Vulkan through {}; shaders not warmed", icd.display());
+        // MoltenVK's Metal argument buffers keep every descriptor pool's
+        // buffer and every allocation in one residency set; the large pools
+        // Venus clients make (Chromium's) end in command buffers Metal
+        // fails with "Insufficient Memory", which loses the device. Bind
+        // resources directly instead. Set the variable to 1 to compare.
+        if std::env::var_os("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS").is_none() {
+            // SAFETY: still single-threaded, as above.
+            unsafe { std::env::set_var("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0") };
+        }
     }
 
     // The app's end of things first: if it is gone there is nothing to show.

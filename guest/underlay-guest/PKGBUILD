@@ -28,13 +28,15 @@ source=('50-underlay-mesa.conf'
         'setup-desktop'
         'underlay-session.sh'
         'chromium-flags.conf'
-        'chromium-flags.sh')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'chromium-flags.sh'
+        'underlay-moltenvk-env')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 50-underlay-mesa.conf "$pkgdir/etc/environment.d/50-underlay-mesa.conf"
   install -Dm644 underlay.modprobe.conf "$pkgdir/usr/lib/modprobe.d/underlay.conf"
   install -Dm644 underlay-mesa.sh "$pkgdir/etc/profile.d/underlay-mesa.sh"
+  install -Dm755 underlay-moltenvk-env "$pkgdir/usr/lib/systemd/user-environment-generators/60-underlay-moltenvk"
   install -Dm755 firstboot "$pkgdir/usr/lib/underlay/firstboot"
   install -Dm644 underlay-firstboot.service "$pkgdir/usr/lib/systemd/system/underlay-firstboot.service"
   install -Dm644 50-underlay-logind.conf "$pkgdir/usr/lib/systemd/logind.conf.d/50-underlay.conf"

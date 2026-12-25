@@ -8,3 +8,7 @@ if [ -r /etc/environment.d/50-underlay-mesa.conf ]; then
     done < /etc/environment.d/50-underlay-mesa.conf
     unset _k _v
 fi
+# On MoltenVK, the same as /usr/lib/systemd/user-environment-generators/60-underlay-moltenvk.
+case " $(cat /proc/cmdline 2>/dev/null) " in
+    *" underlay.vulkan=moltenvk "*) export LIBGL_KOPPER_DISABLE=true ;;
+esac

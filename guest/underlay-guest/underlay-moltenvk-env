@@ -1,0 +1,9 @@
+#!/bin/sh
+# systemd user environment generator: Mesa settings for a Mac whose Vulkan
+# driver is MoltenVK (macOS 15), which underlayd names on the kernel command
+# line. Zink's own Vulkan swapchain (Kopper) crashes there when a Wayland or
+# X client presents a frame; without it, EGL and GLX share buffers as
+# dma-bufs, the path compositors (KWin, GBM) already take.
+case " $(cat /proc/cmdline 2>/dev/null) " in
+    *" underlay.vulkan=moltenvk "*) echo LIBGL_KOPPER_DISABLE=true ;;
+esac
