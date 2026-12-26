@@ -96,6 +96,13 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+      # KosmicKrisp needs the macOS 26 SDK (Metal 4); macos-15 images carry
+      # Xcode 26 alongside the default 16.x.
+      - name: Select Xcode 26
+        run: |
+          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$x"
+          xcrun --show-sdk-version
       - uses: ./.github/actions/mac
       - uses: actions/download-artifact@v8
         with:
