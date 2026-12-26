@@ -36,6 +36,36 @@ fn state(name: &str, source: &str, tags: &HashSet<String>, info: &str) -> &'stat
     if matched { "mounted" } else { "missing" }
 }
 
+/// Other mount points of the device `source` than `mount`: where
+/// mount-shares bound it at the folder's Mac path. mountinfo escapes
+/// space, tab, newline and backslash in octal.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn mirrors(source: &str, mount: &str, info: &str) -> Vec<String> {
+    let unescape = |s: &str| {
+        let b = s.as_bytes();
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 3 < b.len() && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c)) {
+                out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
+                i += 4;
+            } else {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    info.lines()
+        .filter_map(|line| {
+            let (before, after) = line.split_once(" - ")?;
+            let point = unescape(before.split_ascii_whitespace().nth(4)?);
+            let mut fs = after.split_ascii_whitespace();
+            (fs.next() == Some("virtiofs") && fs.next() == Some(source) && point != mount).then_some(point)
+        })
+        .collect()
+}
+
 #[cfg(target_os = "linux")]
 fn tags() -> std::io::Result<HashSet<String>> {
     Ok(fs::read_dir("/sys/fs/virtiofs")?
@@ -203,6 +233,17 @@ fn apply(action: &str, name: &str, tag: &str) -> std::io::Result<&'static str> {
     fs::create_dir_all(MOUNTS)?;
     let marker = format!("{MOUNTS}/{tag}");
     if action == "drain" {
+        // The folder's Mac path first, so no way into the old folder stays.
+        for point in mirrors(tag, &mount, &info).iter().rev() {
+            let c = CString::new(point.as_str()).map_err(std::io::Error::other)?;
+            // SAFETY: c is a valid, NUL-terminated path.
+            if unsafe { libc::umount2(c.as_ptr(), libc::UMOUNT_NOFOLLOW) } != 0 {
+                return Ok(match std::io::Error::last_os_error().raw_os_error() {
+                    Some(libc::EBUSY) => "busy",
+                    _ => "failed",
+                });
+            }
+        }
         // Never force or lazy-detach. An open fd, cwd or mmap must keep the
         // old share mounted and the app informed of the actual permissions.
         // SAFETY: target is a valid, NUL-terminated absolute path.
@@ -238,11 +279,14 @@ fn apply(action: &str, name: &str, tag: &str) -> std::io::Result<&'static str> {
     };
     // A mount can complete before virtiofs finishes FUSE_INIT. Require
     // a real metadata operation before reporting the folder usable.
-    Ok(if result == 0 && fs::metadata(&mount).is_ok() {
-        "ok"
-    } else {
-        "failed"
-    })
+    if result != 0 || fs::metadata(&mount).is_err() {
+        return Ok("failed");
+    }
+    // A boot share back after a drain: bind it at its Mac path again.
+    if tag.starts_with("mac-") {
+        let _ = std::process::Command::new("/usr/lib/underlay/mount-shares").status();
+    }
+    Ok("ok")
 }
 
 #[cfg(test)]
@@ -270,6 +314,11 @@ mod tests {
         assert!(!valid_change("ro", "read", "underlay-kit"));
         assert!(!valid_change("rw", "../x", "underlay-slot-2"));
         assert!(!valid_change("rw", "read", "underlay-slot-4"));
+        let info = "39 22 0:80 / /mnt/mac/dev rw - virtiofs mac-dev rw\n\
+                    40 22 0:80 / /Users/n/My\\040dev rw - virtiofs mac-dev rw\n\
+                    41 22 0:81 / /Users/n/x rw - virtiofs mac-x rw\n";
+        assert_eq!(mirrors("mac-dev", "/mnt/mac/dev", info), ["/Users/n/My dev"]);
+        assert!(mirrors("mac-y", "/mnt/mac/y", info).is_empty());
         assert!(valid("Data_2-b"));
         assert!(!valid("../data"));
         assert!(!valid(""));

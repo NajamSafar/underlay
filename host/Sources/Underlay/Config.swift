@@ -79,6 +79,15 @@ enum Config {
         set { d.set(newValue, forKey: "clipboardToMac") }
     }
 
+    /// Each shared folder is also mounted in Linux at the path it has on the
+    /// Mac (/Users/..., /Volumes/...), besides /mnt/mac/NAME. On unless
+    /// switched off (`defaults write <bundle id> mirrorMacPaths -bool NO`);
+    /// read at each start.
+    static var mirrorMacPaths: Bool {
+        get { flag("mirrorMacPaths", default: true) }
+        set { d.set(newValue, forKey: "mirrorMacPaths") }
+    }
+
     /// The Mac's localhost reaches what listens in Linux (underlayd,
     /// forward.rs). On unless switched off; read at each start.
     static var forwardPorts: Bool {

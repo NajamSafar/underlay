@@ -44,9 +44,49 @@ pub fn parse<'a>(writable: &'a [String], readonly: &'a [String]) -> Result<Vec<S
         .collect()
 }
 
+/// Kernel command line words for the guest's mount-shares: the Mac path
+/// of each boot share, `underlay.mirror.NAME=HEX`, hex so that any byte
+/// survives the command line. Only paths a Linux system does not use
+/// itself (/Users, /Volumes) are offered; the guest checks them again.
+/// Shares that do not fit in `room` bytes are left out.
+pub fn mirror_cmdline(shares: &[Share<'_>], room: usize) -> String {
+    let mut out = String::new();
+    for share in shares {
+        let Some(name) = share.tag.strip_prefix("mac-") else { continue };
+        let Some(path) = share.path.to_str() else { continue };
+        let path = path.trim_end_matches('/');
+        if !(path.starts_with("/Users/") || path.starts_with("/Volumes/"))
+            || path.split('/').any(|c| c == ".." || c == ".")
+            || path.contains("//")
+        {
+            continue;
+        }
+        let hex: String = path.bytes().map(|b| format!("{b:02x}")).collect();
+        let word = format!(" underlay.mirror.{name}={hex}");
+        if out.len() + word.len() > room {
+            log::warn!("no room on the kernel command line to mirror {path}");
+            continue;
+        }
+        out.push_str(&word);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirror_words() {
+        let rw = ["mac-dev=/Users/n/dev/".to_owned(), "mac-x=/tmp/x".to_owned(), "repo=/Users/n/r".to_owned()];
+        let ro = ["mac-Downloads=/Users/n/Downloads".to_owned(), "mac-bad=/Users/n/../etc".to_owned()];
+        let shares = parse(&rw, &ro).unwrap();
+        assert_eq!(
+            mirror_cmdline(&shares, 1000),
+            " underlay.mirror.dev=2f55736572732f6e2f646576 underlay.mirror.Downloads=2f55736572732f6e2f446f776e6c6f616473"
+        );
+        assert_eq!(mirror_cmdline(&shares, 10), "");
+    }
 
     #[test]
     fn rejects_aliases_and_invalid_tags_before_device_creation() {

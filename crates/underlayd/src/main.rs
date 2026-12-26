@@ -83,6 +83,10 @@ struct Args {
     /// Enable live folder changes on the authenticated app control channel.
     #[arg(long, requires = "control")]
     live_shares: bool,
+    /// Also mount each mac-NAME share in the guest at its path on the Mac
+    /// (under /Users or /Volumes), as well as /mnt/mac/NAME.
+    #[arg(long)]
+    mirror_paths: bool,
     /// Shares a host directory as virtiofs: TAG=PATH.
     #[arg(long = "share")]
     shares: Vec<String>,
@@ -253,6 +257,13 @@ fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = Args::parse();
     let shares = shares::parse(&args.shares, &args.shares_ro)?;
+    // The guest's mount-shares binds each folder at its Mac path too; the
+    // arm64 kernel keeps 2048 bytes of command line.
+    let mirror = if args.mirror_paths {
+        shares::mirror_cmdline(&shares, 2000usize.saturating_sub(args.cmdline.len() + 32))
+    } else {
+        String::new()
+    };
     if args.displays.len() > underlay_proto::MAX_SCANOUTS as usize {
         bail!("at most {} displays", underlay_proto::MAX_SCANOUTS);
     }
@@ -539,6 +550,7 @@ fn main() -> Result<()> {
         if !kosmickrisp {
             line.push_str(" underlay.vulkan=moltenvk");
         }
+        line.push_str(&mirror);
         let cmdline = CString::new(line)?;
         unsafe {
             k(

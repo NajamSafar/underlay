@@ -4,6 +4,57 @@
 set -u
 export LC_ALL=C
 failed=0
+cmdline=" $(cat /proc/cmdline 2>/dev/null) "
+
+# Also bind a boot share at the folder's path on the Mac, when the host
+# passes it (underlay.mirror.NAME=HEX). Only under /Users or /Volumes,
+# never through a symbolic link, never over a non-empty folder.
+mirror() {
+    mname=$1 mdir=$2 mmode=$3
+    case $cmdline in *" underlay.mirror.$mname="*) ;; *) return 0 ;; esac
+    hex=${cmdline#*" underlay.mirror.$mname="}
+    hex=${hex%%" "*}
+    case $hex in ''|*[!0-9a-f]*) echo "Invalid mirror path for $mname" >&2; return 1 ;; esac
+    oct= h=$hex
+    while [ -n "$h" ]; do
+        oct=$oct$(printf '\\%03o' "0x${h%"${h#??}"}")
+        h=${h#??}
+    done
+    path=$(printf '%b' "$oct")
+    case $path in
+        /Users/?*|/Volumes/?*) ;;
+        *) echo "Refusing to mirror $mname at $path" >&2; return 1 ;;
+    esac
+    case $path/ in
+        *//*|*/./*|*/../*|*"
+"*) echo "Refusing to mirror $mname at $path" >&2; return 1 ;;
+    esac
+    p=
+    rest=${path#/}
+    while [ -n "$rest" ]; do
+        p=$p/${rest%%/*}
+        case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac
+        if [ -L "$p" ]; then
+            echo "Refusing to mirror $mname through a symbolic link at $p" >&2
+            return 1
+        fi
+    done
+    if mountpoint -q "$path"; then
+        [ "$(findmnt -rn -M "$path" -o SOURCE)" = "mac-$mname" ] && return 0
+        echo "Another mount occupies $path" >&2
+        return 1
+    fi
+    if [ -e "$path" ] && { [ ! -d "$path" ] || [ -n "$(ls -A "$path")" ]; }; then
+        echo "Not mirroring $mname over the files at $path" >&2
+        return 1
+    fi
+    moptions=bind,nodev,nosuid
+    [ "$mmode" != ro ] || moptions=$moptions,ro
+    mkdir -p "$path" && mount --bind "$mdir" "$path" && mount -o "remount,$moptions" "$path" || {
+        echo "Could not mirror $mname at $path" >&2
+        return 1
+    }
+}
 for tag in /sys/fs/virtiofs/*/tag; do
     [ -r "$tag" ] || continue
     name=
@@ -31,14 +82,20 @@ for tag in /sys/fs/virtiofs/*/tag; do
         if [ "$(findmnt -rn -M "$dir" -t virtiofs -o SOURCE)" != "$name" ]; then
             echo "Another mount occupies $dir" >&2
             failed=1
+            continue
         fi
-        continue
+    else
+        options=nodev,nosuid
+        [ "$mode" != ro ] || options=$options,ro
+        if ! mkdir -p "$dir" || ! mount -t virtiofs -o "$options" "$name" "$dir"; then
+            echo "Could not mount $name at $dir" >&2
+            failed=1
+            continue
+        fi
     fi
-    options=nodev,nosuid
-    [ "$mode" != ro ] || options=$options,ro
-    if ! mkdir -p "$dir" || ! mount -t virtiofs -o "$options" "$name" "$dir"; then
-        echo "Could not mount $name at $dir" >&2
-        failed=1
+    # Only the boot device of a name: a live slot may hold another folder.
+    if [ "$name" = "mac-$target" ]; then
+        mirror "$target" "$dir" "$mode" || failed=1
     fi
 done
 exit "$failed"
