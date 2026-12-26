@@ -170,6 +170,8 @@ jobs:
             case "$min" in $lim) echo "FAIL $f"; fail=1 ;; esac
           done
           for lib in Frameworks/*.dylib; do
+            # Metal 4 classes are missing on a macOS 15 host.
+            case "$lib" in *kosmickrisp*) [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || continue ;; esac
             python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$lib" || { echo "FAIL $lib"; fail=1; }
           done
           Helpers/underlayd --version
